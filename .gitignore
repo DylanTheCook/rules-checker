@@ -1,0 +1,22 @@
+# Never commit secrets
+.env
+*.key
+# Python clutter
+__pycache__/
+*.pyc
+.pytest_cache/
+# Your own data (keep private)
+comparison_log_v2.csv
+runs/
+reports/
+matches.json
+matches.csv
+pairs_found.csv
+history/
+settlements.csv
+paper_trades.csv
+scanner_log.txt
+weather/
+feed/
+alerts/
+alerts_log.txt
