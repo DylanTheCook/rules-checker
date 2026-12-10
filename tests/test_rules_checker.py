@@ -273,3 +273,39 @@ def test_write_html(tmp_path):
     from datetime import datetime, timezone
     path = pr.write_html(sample_view(), tmp_path, datetime(2026, 12, 10, tzinfo=timezone.utc), "KX1")
     assert path.exists() and path.name == "20261210-000000_KX1.html"
+
+
+# ---------- searching long market lists (from a real Vikings vs Patriots run) ----------
+
+GAME = ([("Minnesota Vikings wins 1st half", "1h"), ("MIN 1H / MIN Game", "combo"),
+         ("MIN Vikings vs NE Patriots", "ML"), ("Tie", "tie")]
+        + [(f"Minnesota Vikings wins by over {x}.5 points", f"s{x}") for x in range(1, 40)]
+        + [(f"Player {i} 1+ touchdowns", f"p{i}") for i in range(700)])
+
+
+def test_words_match_any_order():
+    assert rc.words_match("MIN Vikings vs. NE Patriots", "vikings vs patriots")
+    assert rc.words_match("MIN Vikings vs NE Patriots", "patriots vikings")
+    assert not rc.words_match("Minnesota Vikings wins 1st half", "vikings vs")
+
+
+def test_filter_puts_shortest_first():
+    hits = rc.filter_options(GAME, "vikings")
+    assert hits[0][1] == "ML" and len(hits) == 41
+
+
+def test_search_phrase_that_used_to_fail(monkeypatch):
+    answers = iter(["vikings vs patriots", "1"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+    assert rc.pick(GAME, "Polymarket") == "ML"
+
+
+def test_new_search_starts_from_full_list(monkeypatch):
+    # 'win' leaves 40 markets; a second search must still find markets outside those 40
+    answers = iter(["win", "vs", "1"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+    assert rc.pick(GAME, "Polymarket") == "ML"
+
+
+def test_batch_pick_by_words():
+    assert rc.pick(GAME, "Polymarket", "vikings vs patriots") == "ML"

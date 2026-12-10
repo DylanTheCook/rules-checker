@@ -21,6 +21,7 @@ import argparse
 import csv
 import io
 import json
+import logging
 import os
 import re
 import sys
@@ -31,6 +32,9 @@ import anthropic
 import requests
 
 import presentation
+
+# pypdf prints harmless "Ignoring wrong pointing object" notes on some rule PDFs.
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 try:                       # optional: only needed to read linked rule PDFs
     from pypdf import PdfReader
@@ -55,9 +59,10 @@ MAX_DOCS_PER_MARKET = 3
 
 # Fee estimates. Kalshi's standard trading fee is about rate * P * (1 - P) per contract;
 # some markets are fee-free or use a different rate, so treat this as an estimate.
-# Polymarket US fees aren't built in: set POLY_FEE_RATE if you know the rate (same formula).
+# Polymarket US's published taker fee (from July 2026) uses the same formula with 0.06.
+# Both are estimates: set KALSHI_FEE_RATE / POLY_FEE_RATE if the platforms change them.
 KALSHI_FEE_RATE = float(os.environ.get("KALSHI_FEE_RATE", "0.07"))
-POLY_FEE_RATE = float(os.environ.get("POLY_FEE_RATE", "0"))
+POLY_FEE_RATE = float(os.environ.get("POLY_FEE_RATE", "0.06"))
 MIN_EDGE_CENTS = 2.0          # below this, an edge is treated as too small to matter
 
 LOG_COLUMNS = [
@@ -168,6 +173,21 @@ def to_float(x):
         return None
 
 
+def words_match(label, term):
+    """True if every word of the search appears in the label, in any order.
+    'vikings vs patriots' matches 'MIN Vikings vs. NE Patriots'."""
+    text = label.lower()
+    words = [w.strip(".,;:!?()") for w in term.lower().split()]
+    return all(w in text for w in words if w)
+
+
+def filter_options(options, term):
+    """Markets containing every word of `term`, shortest name first (the main market,
+    like a game's winner, usually has the shortest name)."""
+    hits = [o for o in options if words_match(o[0], term)]
+    return sorted(hits, key=lambda o: len(o[0]))
+
+
 def choose_option(options, what, choose):
     """Pick without asking: exact label match first, then a unique match of the text,
     preferring matches that aren't glued to other digits ('45,000' won't match '145,000')."""
@@ -183,6 +203,10 @@ def choose_option(options, what, choose):
     if len(bounded) == 1:
         return bounded[0][1]
     hits = bounded or subs
+    if not hits:
+        hits = filter_options(options, choose)
+        if len(hits) == 1:
+            return hits[0][1]
     sample = "; ".join(o[0] for o in hits[:5]) if hits else "none"
     raise ValueError(f"{what}: '{choose}' matched {len(hits)} markets ({sample}). "
                      "Use more of the market's name.")
@@ -201,18 +225,21 @@ def pick(options, what, choose=None):
     show_all = False
     while True:
         if len(shown) > 25 and not show_all:
-            term = input(f"\nThat {what} link has {len(shown)} markets. "
-                         "Type a word to filter (e.g. 'vs', 'win', a price), "
+            intro = (f"That {what} link has {len(shown)} markets." if shown is options
+                     else f"{len(shown)} markets match that search.")
+            term = input(f"\n{intro} "
+                         "Type words to search (e.g. 'vs' for a game's winner, a team, a price), "
                          "or press Enter to see them all: ").strip().lower()
             if not term:
                 show_all = True
                 continue
-            matches = [o for o in shown if term in o[0].lower()]
+            # each search starts from the full list, so a new search never gets stuck
+            matches = filter_options(options, term)
             if not matches:
-                print("No matches, try another word.")
+                print("No market has all of those words. Try fewer words, like 'vs' or a team name.")
                 continue
-            if len(matches) == len(shown):
-                show_all = True   # filter didn't narrow anything; just show the list
+            if len(matches) == len(options):
+                show_all = True   # search didn't narrow anything; just show the list
             shown = matches
             continue
         print(f"\n{what} markets ({len(shown)}). Pick one, or 0 to start over:")
